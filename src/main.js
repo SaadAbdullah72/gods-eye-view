@@ -93,7 +93,7 @@ application
     mountSensorFusionToggle(app);
   })
   .catch((error) => {
-    console.error("God's Eye View initialization failed:", error);
+    console.error("Grey Wolf initialization failed:", error);
     const loaderStatus = document.querySelector(
       '#loading-screen .loader-status',
     );

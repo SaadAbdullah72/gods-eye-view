@@ -1,5 +1,5 @@
 /**
- * Sensor Fusion Platform integration layer for God's Eye View.
+ * Sensor Fusion Platform integration layer for Grey Wolf.
  * Connects to the Sensor-Fusion-Platform FastAPI backend (VITE_SENSOR_FUSION_API_URL)
  * to fetch multi-sensor observations (Sentinel-1/2, LiDAR, NEXRAD, UAV) and drone object detections.
  */
