@@ -105,6 +105,10 @@ export function createApplicationViewer({
       msaa,
     }),
   );
+  if (typeof window !== 'undefined') {
+    window.__GEV_VIEWER__ = viewer;
+    window.Cesium = Cesium;
+  }
   try {
     // Until the render governor takes over (src/renderGovernor.js, installed
     // by src/app/scene.js), tick at its cap (the Display panel's Frame rate;

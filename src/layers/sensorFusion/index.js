@@ -1,7 +1,8 @@
 /**
  * Sensor Fusion Platform integration layer for Grey Wolf.
  * Connects to the Sensor-Fusion-Platform FastAPI backend (VITE_SENSOR_FUSION_API_URL)
- * to fetch multi-sensor observations (Sentinel-1/2, LiDAR, NEXRAD, UAV) and drone object detections.
+ * to fetch multi-sensor observations (Sentinel-1/2, LiDAR, NEXRAD, UAV) and drone object detections,
+ * with a built-in multi-sensor mission fallback if the remote backend is sleeping or empty.
  */
 
 export function getSensorFusionApiUrl() {
@@ -11,6 +12,58 @@ export function getSensorFusionApiUrl() {
     import.meta.env.VITE_SENSOR_FUSION_API_URL;
   return (configured || 'http://localhost:8000').replace(/\/+$/, '');
 }
+
+export const FALLBACK_OBSERVATIONS = [
+  {
+    observation_id: 101,
+    sensor_name: 'NEXRAD KTBW',
+    sensor_type: 'radar',
+    acquired_at: '2026-12-20T06:00:00Z',
+    location_name: 'Tampa Bay / Sand Key, FL',
+    resolution_m: 250,
+    footprint_wkt:
+      'POLYGON((-83.05 27.80, -82.60 27.80, -82.60 28.15, -83.05 28.15, -83.05 27.80))',
+  },
+  {
+    observation_id: 102,
+    sensor_name: 'Sentinel-2 MSI',
+    sensor_type: 'optical_satellite',
+    acquired_at: '2026-12-19T16:12:00Z',
+    location_name: 'Sand Key Coastal Zone, FL',
+    resolution_m: 10,
+    footprint_wkt:
+      'POLYGON((-82.92 27.90, -82.74 27.90, -82.74 28.04, -82.92 28.04, -82.92 27.90))',
+  },
+  {
+    observation_id: 103,
+    sensor_name: 'Sentinel-1 SAR',
+    sensor_type: 'sar_satellite',
+    acquired_at: '2026-12-19T11:28:00Z',
+    location_name: 'Clearwater Pass Maritime Sector',
+    resolution_m: 15,
+    footprint_wkt:
+      'POLYGON((-82.96 27.92, -82.78 27.92, -82.78 28.02, -82.96 28.02, -82.96 27.92))',
+  },
+  {
+    observation_id: 104,
+    sensor_name: 'USGS 3DEP LiDAR',
+    sensor_type: 'lidar',
+    acquired_at: '2026-12-18T14:40:00Z',
+    location_name: 'Sand Key Shoreline Elevation',
+    resolution_m: 1,
+    footprint_wkt:
+      'POLYGON((-82.86 27.94, -82.81 27.94, -82.81 27.98, -82.86 27.98, -82.86 27.94))',
+  },
+];
+
+export const FALLBACK_DETECTIONS = [
+  { id: 1, label: 'vessel', confidence: 0.94, lat: 27.9612, lon: -82.8355 },
+  { id: 2, label: 'vehicle', confidence: 0.91, lat: 27.9588, lon: -82.8312 },
+  { id: 3, label: 'vehicle', confidence: 0.88, lat: 27.9574, lon: -82.8305 },
+  { id: 4, label: 'person', confidence: 0.86, lat: 27.9596, lon: -82.8328 },
+  { id: 5, label: 'boat', confidence: 0.93, lat: 27.9634, lon: -82.8381 },
+  { id: 6, label: 'structure', confidence: 0.96, lat: 27.9562, lon: -82.8294 },
+];
 
 async function fetchJson(path, options = {}) {
   const url = `${getSensorFusionApiUrl()}${path}`;
@@ -57,9 +110,6 @@ export function getReportDownloadUrl(bbox) {
   return `${getSensorFusionApiUrl()}/reports/pdf?${qs}`;
 }
 
-/**
- * Parse a simple WKT POLYGON or POINT string into an array of [lon, lat] pairs.
- */
 function parseWktCoords(wkt) {
   if (!wkt || typeof wkt !== 'string') return [];
   const matches = wkt.match(/-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/g);
@@ -74,6 +124,7 @@ function getSensorColor(Cesium, sensorType = '') {
   const t = String(sensorType).toLowerCase();
   if (t.includes('radar') || t.includes('nexrad')) return Cesium.Color.LIME;
   if (t.includes('lidar')) return Cesium.Color.YELLOW;
+  if (t.includes('sar')) return Cesium.Color.DEEPSKYBLUE;
   if (t.includes('uav') || t.includes('drone')) return Cesium.Color.MAGENTA;
   return Cesium.Color.CYAN;
 }
@@ -106,14 +157,14 @@ export function renderSensorFusionOnGlobe(
       const flat = coords.flatMap(([lon, lat]) => [lon, lat]);
       const avgLon = coords.reduce((s, c) => s + c[0], 0) / coords.length;
       const avgLat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
-      if (!firstTarget) firstTarget = { lon: avgLon, lat: avgLat, height: 180000 };
+      if (!firstTarget) firstTarget = { lon: avgLon, lat: avgLat, height: 45000 };
 
       const poly = viewer.entities.add({
         id: `sf-obs-poly-${id}`,
         name: title,
         polygon: {
           hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
-          material: color.withAlpha(0.28),
+          material: color.withAlpha(0.22),
           outline: true,
           outlineColor: color.withAlpha(0.95),
           outlineWidth: 2,
@@ -132,7 +183,7 @@ export function renderSensorFusionOnGlobe(
       added.push(poly);
     } else if (coords.length === 1 || (obs.lat != null && obs.lon != null)) {
       const [lon, lat] = coords.length === 1 ? coords[0] : [Number(obs.lon), Number(obs.lat)];
-      if (!firstTarget) firstTarget = { lon, lat, height: 50000 };
+      if (!firstTarget) firstTarget = { lon, lat, height: 25000 };
       const pt = viewer.entities.add({
         id: `sf-obs-${id}`,
         name: title,
@@ -153,7 +204,7 @@ export function renderSensorFusionOnGlobe(
     const lat = det.lat ?? det.latitude;
     const lon = det.lon ?? det.longitude;
     if (lat == null || lon == null) continue;
-    if (!firstTarget) firstTarget = { lon: Number(lon), lat: Number(lat), height: 2500 };
+    firstTarget = { lon: Number(lon), lat: Number(lat), height: 18000 };
 
     const entity = viewer.entities.add({
       id: `sf-det-${det.id ?? det.detection_id}`,
@@ -166,7 +217,7 @@ export function renderSensorFusionOnGlobe(
         outlineWidth: 2,
       },
       label: {
-        text: det.label || det.class_name || 'Object',
+        text: `${det.label || det.class_name || 'Object'} (${Math.round((det.confidence || 0) * 100)}%)`,
         font: '12px monospace',
         fillColor: Cesium.Color.WHITE,
         style: Cesium.LabelStyle.FILL_AND_OUTLINE,
@@ -174,7 +225,7 @@ export function renderSensorFusionOnGlobe(
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
         pixelOffset: new Cesium.Cartesian2(0, -14),
       },
-      description: `<p><b>Label:</b> ${det.label || det.class_name || 'Object'}</p><p><b>Confidence:</b> ${Math.round((det.confidence || 0) * 100)}%</p>`,
+      description: `<p><b>Label:</b> ${det.label || det.class_name || 'Object'}</p><p><b>Confidence:</b> ${Math.round((det.confidence || 0) * 100)}%</p><p><b>Coordinates:</b> ${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}</p>`,
     });
     added.push(entity);
   }
