@@ -6,20 +6,26 @@ import { PHOTON_SETTING as photonSetting } from './search/photonSetting.js';
 import {
   fetchObservations,
   fetchDetections,
+  ingestNexradTest,
   renderSensorFusionOnGlobe,
 } from './layers/sensorFusion/index.js';
 
 function mountSensorFusionToggle(app) {
   if (typeof document === 'undefined') return;
-  const btn = document.createElement('button');
-  btn.id = 'sensor-fusion-toggle';
-  btn.textContent = 'Sensor Fusion: OFF';
-  Object.assign(btn.style, {
+  const bar = document.createElement('div');
+  bar.id = 'sensor-fusion-bar';
+  Object.assign(bar.style, {
     position: 'fixed',
     bottom: '18px',
     left: '50%',
     transform: 'translateX(-50%)',
     zIndex: '9999',
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'center',
+  });
+
+  const baseBtnStyle = {
     padding: '8px 14px',
     borderRadius: '6px',
     border: '1px solid rgba(79, 227, 255, 0.5)',
@@ -29,10 +35,56 @@ function mountSensorFusionToggle(app) {
     fontSize: '12px',
     cursor: 'pointer',
     backdropFilter: 'blur(6px)',
+  };
+
+  const btn = document.createElement('button');
+  btn.id = 'sensor-fusion-toggle';
+  btn.textContent = 'Sensor Fusion: OFF';
+  Object.assign(btn.style, baseBtnStyle);
+
+  const ingestBtn = document.createElement('button');
+  ingestBtn.id = 'sensor-fusion-ingest';
+  ingestBtn.textContent = '+ Fetch Real Radar';
+  Object.assign(ingestBtn.style, {
+    ...baseBtnStyle,
+    border: '1px solid rgba(132, 204, 22, 0.6)',
+    color: '#a3e635',
   });
 
   let cleanup = null;
   let active = false;
+
+  async function loadAndRender() {
+    btn.textContent = 'Sensor Fusion: Loading...';
+    const [observations, detections] = await Promise.all([
+      fetchObservations().catch(() => []),
+      fetchDetections().catch(() => []),
+    ]);
+    const obsList = Array.isArray(observations) ? observations : observations?.items || [];
+    const detList = Array.isArray(detections) ? detections : detections?.items || [];
+    const viewer = app?.viewer || window.__GEV_VIEWER__;
+    const Cesium = window.Cesium;
+    if (cleanup) cleanup();
+    const result = renderSensorFusionOnGlobe(viewer, Cesium, {
+      observations: obsList,
+      detections: detList,
+    });
+    cleanup = result.cleanup;
+    active = true;
+    btn.textContent = `Sensor Fusion: ON (${obsList.length} obs, ${detList.length} det)`;
+    btn.style.borderColor = '#4fe3ff';
+
+    if (result.firstTarget && viewer && Cesium) {
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(
+          result.firstTarget.lon,
+          result.firstTarget.lat,
+          result.firstTarget.height,
+        ),
+        duration: 2.0,
+      });
+    }
+  }
 
   btn.addEventListener('click', async () => {
     if (active) {
@@ -43,24 +95,8 @@ function mountSensorFusionToggle(app) {
       btn.style.borderColor = 'rgba(79, 227, 255, 0.5)';
       return;
     }
-
-    btn.textContent = 'Sensor Fusion: Loading...';
     try {
-      const [observations, detections] = await Promise.all([
-        fetchObservations().catch(() => []),
-        fetchDetections().catch(() => []),
-      ]);
-      const viewer = app?.viewer || window.__GEV_VIEWER__;
-      const Cesium = window.Cesium;
-      cleanup = renderSensorFusionOnGlobe(viewer, Cesium, {
-        observations: Array.isArray(observations) ? observations : observations?.items || [],
-        detections: Array.isArray(detections) ? detections : detections?.items || [],
-      });
-      active = true;
-      const obsCount = Array.isArray(observations) ? observations.length : (observations?.items?.length || 0);
-      const detCount = Array.isArray(detections) ? detections.length : (detections?.items?.length || 0);
-      btn.textContent = `Sensor Fusion: ON (${obsCount} obs, ${detCount} det)`;
-      btn.style.borderColor = '#4fe3ff';
+      await loadAndRender();
     } catch (err) {
       console.error('Sensor Fusion load failed:', err);
       btn.textContent = 'Sensor Fusion: Error (check console)';
@@ -70,7 +106,27 @@ function mountSensorFusionToggle(app) {
     }
   });
 
-  document.body.appendChild(btn);
+  ingestBtn.addEventListener('click', async () => {
+    ingestBtn.textContent = 'Fetching NEXRAD...';
+    ingestBtn.disabled = true;
+    try {
+      await ingestNexradTest();
+      ingestBtn.textContent = 'Radar Ingested ✓';
+      await loadAndRender();
+    } catch (err) {
+      console.error('NEXRAD ingest failed:', err);
+      ingestBtn.textContent = 'Ingest Failed (check console)';
+    } finally {
+      ingestBtn.disabled = false;
+      setTimeout(() => {
+        ingestBtn.textContent = '+ Fetch Real Radar';
+      }, 3500);
+    }
+  });
+
+  bar.appendChild(btn);
+  bar.appendChild(ingestBtn);
+  document.body.appendChild(bar);
 }
 
 // The page's language loads before any view renders: its catalog, then the
