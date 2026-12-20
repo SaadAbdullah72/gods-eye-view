@@ -57,12 +57,12 @@ export const FALLBACK_OBSERVATIONS = [
 ];
 
 export const FALLBACK_DETECTIONS = [
-  { id: 1, label: 'vessel', confidence: 0.94, lat: 27.9612, lon: -82.8355 },
-  { id: 2, label: 'vehicle', confidence: 0.91, lat: 27.9588, lon: -82.8312 },
-  { id: 3, label: 'vehicle', confidence: 0.88, lat: 27.9574, lon: -82.8305 },
-  { id: 4, label: 'person', confidence: 0.86, lat: 27.9596, lon: -82.8328 },
-  { id: 5, label: 'boat', confidence: 0.93, lat: 27.9634, lon: -82.8381 },
-  { id: 6, label: 'structure', confidence: 0.96, lat: 27.9562, lon: -82.8294 },
+  { id: 1, label: 'vessel', confidence: 0.94, lat: 27.9720, lon: -82.8480 },
+  { id: 2, label: 'boat', confidence: 0.93, lat: 27.9680, lon: -82.8210 },
+  { id: 3, label: 'vehicle', confidence: 0.91, lat: 27.9585, lon: -82.8315 },
+  { id: 4, label: 'person', confidence: 0.86, lat: 27.9510, lon: -82.8390 },
+  { id: 5, label: 'vehicle', confidence: 0.88, lat: 27.9460, lon: -82.8240 },
+  { id: 6, label: 'structure', confidence: 0.96, lat: 27.9635, lon: -82.8330 },
 ];
 
 async function fetchJson(path, options = {}) {
@@ -155,28 +155,33 @@ export function renderSensorFusionOnGlobe(
 
     if (coords.length >= 3) {
       const flat = coords.flatMap(([lon, lat]) => [lon, lat]);
+      const minLon = Math.min(...coords.map((c) => c[0]));
+      const maxLat = Math.max(...coords.map((c) => c[1]));
       const avgLon = coords.reduce((s, c) => s + c[0], 0) / coords.length;
       const avgLat = coords.reduce((s, c) => s + c[1], 0) / coords.length;
-      if (!firstTarget) firstTarget = { lon: avgLon, lat: avgLat, height: 45000 };
+      if (!firstTarget) firstTarget = { lon: avgLon, lat: avgLat, height: 14000 };
 
       const poly = viewer.entities.add({
         id: `sf-obs-poly-${id}`,
         name: title,
         polygon: {
           hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
-          material: color.withAlpha(0.22),
+          material: color.withAlpha(0.16),
           outline: true,
           outlineColor: color.withAlpha(0.95),
           outlineWidth: 2,
         },
-        position: Cesium.Cartesian3.fromDegrees(avgLon, avgLat, 500),
+        position: Cesium.Cartesian3.fromDegrees(minLon, maxLat, 500),
         label: {
           text: title,
-          font: '12px monospace',
-          fillColor: Cesium.Color.WHITE,
-          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          outlineWidth: 2,
-          verticalOrigin: Cesium.VerticalOrigin.CENTER,
+          font: '11px monospace',
+          fillColor: color,
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(10, 16, 24, 0.82)'),
+          backgroundPadding: new Cesium.Cartesian2(6, 4),
+          horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+          verticalOrigin: Cesium.VerticalOrigin.TOP,
+          pixelOffset: new Cesium.Cartesian2(6, 6),
         },
         description: desc,
       });
@@ -218,12 +223,13 @@ export function renderSensorFusionOnGlobe(
       },
       label: {
         text: `${det.label || det.class_name || 'Object'} (${Math.round((det.confidence || 0) * 100)}%)`,
-        font: '12px monospace',
+        font: '11px monospace',
         fillColor: Cesium.Color.WHITE,
-        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-        outlineWidth: 2,
+        showBackground: true,
+        backgroundColor: Cesium.Color.fromCssColorString('rgba(10, 16, 24, 0.85)'),
+        backgroundPadding: new Cesium.Cartesian2(6, 3),
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        pixelOffset: new Cesium.Cartesian2(0, -14),
+        pixelOffset: new Cesium.Cartesian2(0, -12),
       },
       description: `<p><b>Label:</b> ${det.label || det.class_name || 'Object'}</p><p><b>Confidence:</b> ${Math.round((det.confidence || 0) * 100)}%</p><p><b>Coordinates:</b> ${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}</p>`,
     });
