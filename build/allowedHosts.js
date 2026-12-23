@@ -21,8 +21,10 @@ export const DEFAULT_ALLOWED_HOSTS = Object.freeze(['localhost', '127.0.0.1']);
  * @returns {string[]}
  */
 export function resolveAllowedHosts(configuredHosts) {
+  const extra = process.env.SPACE_HOST ? [process.env.SPACE_HOST] : [];
   const hosts = String(configuredHosts ?? '')
     .split(',')
+    .concat(extra)
     .map((host) => host.trim())
     .filter((host) => host && !host.startsWith('.') && !host.includes('*'));
   return [...new Set([...DEFAULT_ALLOWED_HOSTS, ...hosts])];
