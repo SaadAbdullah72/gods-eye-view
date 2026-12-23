@@ -1,7 +1,34 @@
+import https from 'node:https';
 import {
   coalesceProxyRequest,
   readResponseTextCapped,
 } from '../common/http.js';
+
+function fetchIpv4Text(url, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        family: 4,
+        headers: { 'User-Agent': 'gods-eye-view-adsblol-proxy/1.0' },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () =>
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode || 502,
+            body: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('adsb.lol IPv4 timeout')));
+    req.on('error', reject);
+  });
+}
 
 /**
  * Vite plugin: adsb.lol military aircraft proxy with 12 s response cache.
@@ -124,17 +151,14 @@ export function adsbLolProxy() {
             cacheStatus,
             extra,
           });
-          const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
-          const upstream = await fetch('https://api.adsb.lol/v2/mil', {
-            headers: { 'User-Agent': 'gods-eye-view-adsblol-proxy/1.0' },
-            signal,
-          });
+          const upstream = await fetchIpv4Text(
+            'https://opendata.adsb.fi/api/v2/mil',
+            UPSTREAM_TIMEOUT_MS,
+          ).catch(() =>
+            fetchIpv4Text('https://api.adsb.lol/v2/mil', UPSTREAM_TIMEOUT_MS),
+          );
           if (upstream.ok) {
-            const body = await readResponseTextCapped(
-              upstream,
-              ADSBLOL_MIL_MAX_RESPONSE_BYTES,
-              signal,
-            );
+            const body = upstream.body;
             _cache = body;
             _cacheAt = Date.now();
             _cooldownUntil = 0;
@@ -149,8 +173,6 @@ export function adsbLolProxy() {
               `[adsb.lol Proxy] upstream ${upstream.status}; cooling down ${Math.round((_cooldownUntil - Date.now()) / 1000)} s${_cache ? ', serving stale' : ''}`,
             );
             if (_cache) {
-              // Do not wait for a failing response body before serving usable data.
-              upstream.body?.cancel().catch(() => {});
               return result(200, _cache, 'STALE', {
                 'X-ADS-B-Upstream-Status': String(upstream.status),
                 'X-ADS-B-Retry-After-Seconds': String(
@@ -159,11 +181,7 @@ export function adsbLolProxy() {
               });
             }
           }
-          const body = await readResponseTextCapped(
-            upstream,
-            ADSBLOL_MIL_MAX_RESPONSE_BYTES,
-            signal,
-          );
+          const body = upstream.body || JSON.stringify({ error: 'adsb.lol error' });
           return result(
             upstream.status,
             body,

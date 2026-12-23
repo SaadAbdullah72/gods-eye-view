@@ -1,5 +1,75 @@
 import { createHash } from 'node:crypto';
+import https from 'node:https';
+import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
+
+let _digitrafficCache = [];
+let _digitrafficCacheAt = 0;
+const DIGITRAFFIC_TTL_MS = 30_000;
+
+async function fetchDigitrafficVessels(maxRows = 2500) {
+  const now = Date.now();
+  if (_digitrafficCache.length > 0 && now - _digitrafficCacheAt < DIGITRAFFIC_TTL_MS) {
+    return _digitrafficCache.slice(0, maxRows);
+  }
+  const raw = await new Promise((resolve, reject) => {
+    const req = https.get(
+      'https://meri.digitraffic.fi/api/ais/v1/locations',
+      {
+        family: 4,
+        headers: {
+          'Accept-Encoding': 'gzip',
+          'User-Agent': 'grey-wolf-ais/1.0',
+        },
+        timeout: 12_000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          try {
+            const buf = Buffer.concat(chunks);
+            const text =
+              res.headers['content-encoding'] === 'gzip'
+                ? zlib.gunzipSync(buf).toString('utf8')
+                : buf.toString('utf8');
+            resolve(JSON.parse(text));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('Digitraffic AIS timeout')));
+    req.on('error', reject);
+  });
+
+  const features = Array.isArray(raw?.features) ? raw.features : [];
+  const rows = [];
+  for (const f of features) {
+    const coords = f?.geometry?.coordinates;
+    const p = f?.properties || {};
+    if (!Array.isArray(coords) || coords.length < 2) continue;
+    const mmsi = String(f.mmsi ?? p.mmsi ?? '');
+    if (!mmsi) continue;
+    rows.push({
+      mmsi,
+      name: `VESSEL ${mmsi}`,
+      lat: Number(coords[1]),
+      lon: Number(coords[0]),
+      sog: Number.isFinite(p.sog) ? p.sog : 0,
+      cog: Number.isFinite(p.cog) ? p.cog : 0,
+      heading: Number.isFinite(p.heading) && p.heading <= 360 ? p.heading : (Number.isFinite(p.cog) ? p.cog : 0),
+      navStatus: String(p.navStat ?? ''),
+      type: '70',
+      updatedAt: p.timestampExternal ? new Date(p.timestampExternal).toISOString() : new Date().toISOString(),
+    });
+    if (rows.length >= 3000) break;
+  }
+  _digitrafficCache = rows;
+  _digitrafficCacheAt = Date.now();
+  return rows.slice(0, maxRows);
+}
 import { createAisStreamAdapter } from '../../../src/data/aisStreamAdapter.js';
 import { parseSilenceTimeoutEnv } from '../../../src/data/aisWatchdog.js';
 import { clampInt } from '../common/query.js';
@@ -118,6 +188,29 @@ export function aisLiveProxy() {
           AISSTREAM_CACHE_MAX,
           AISSTREAM_CACHE_MAX,
         );
+
+        // Keyless live AIS fallback (Digitraffic Finland public marine AIS) when AISSTREAM_API_KEY is unset
+        if (!process.env.AISSTREAM_API_KEY) {
+          const fallbackRows = await fetchDigitrafficVessels(maxRows);
+          const nowIso = new Date().toISOString();
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Feed-Source', 'Digitraffic Finland AIS');
+          res.end(
+            JSON.stringify({
+              rows: fallbackRows,
+              source: 'Digitraffic Finland AIS (keyless)',
+              status: 'live',
+              error: null,
+              refreshing: false,
+              newestPositionAt: nowIso,
+              lastMessageAt: nowIso,
+            }),
+          );
+          return;
+        }
+
         const rows = aisStreamRows(maxRows);
 
         const feed = aisStreamStatusSnapshot();
