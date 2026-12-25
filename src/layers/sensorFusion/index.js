@@ -68,6 +68,7 @@ export const FALLBACK_DETECTIONS = [
 async function fetchJson(path, options = {}) {
   const url = `${getSensorFusionApiUrl()}${path}`;
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(2500),
     ...options,
     headers: {
       'Content-Type': 'application/json',

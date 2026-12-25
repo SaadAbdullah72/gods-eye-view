@@ -15,7 +15,7 @@ export function getGeoAiApiUrl() {
 
 export async function askGeoAiBackend(question) {
   const url = `${getGeoAiApiUrl()}/ask?question=${encodeURIComponent(question)}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(1200) });
   if (!res.ok) throw new Error(`GeoAI HTTP ${res.status}`);
   return res.json();
 }
